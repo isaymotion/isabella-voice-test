@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Isabella Voice Test</title>
+<style>
+  :root { --bg:#f6f4f1; --card:#ffffff; --ink:#22262b; --muted:#667080; --line:#dcd8d2; --accent:#5b4b8a; --accent-ink:#ffffff; --hi:#efe9fb; --ok:#1f7a4d; --warn:#a15c00; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17181b; --card:#212329; --ink:#ecebe8; --muted:#a2a8b3; --line:#34373f; --accent:#a998e0; --accent-ink:#17181b; --hi:#34304a; --ok:#6fd3a0; --warn:#f0b35a; --bad:#ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:1.45rem; margin:0 0 4px; }
+  h2 { font-size:1.05rem; margin:0 0 10px; }
+  p.sub { color:var(--muted); margin:0 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  button, select { font:inherit; min-height:46px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:0 14px; }
+  button.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  button:disabled { opacity:.45; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .row > button { flex:1 1 auto; }
+  label { display:block; font-size:.9rem; color:var(--muted); margin:10px 0 4px; }
+  select { width:100%; }
+  textarea { width:100%; min-height:130px; font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; }
+  progress { width:100%; height:14px; margin-top:10px; }
+  #status { margin-top:8px; font-size:.95rem; }
+  #reader { margin-top:12px; }
+  #reader span { border-radius:5px; padding:1px 2px; }
+  #reader span.now { background:var(--hi); outline:1px solid var(--accent); }
+  #reader span.done { color:var(--muted); }
+  pre { white-space:pre-wrap; word-break:break-word; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; font-size:.82rem; margin:0 0 10px; }
+  #verdict { font-weight:600; margin-bottom:10px; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  ol { padding-left:20px; margin:0; } li { margin-bottom:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Isabella Voice Test</h1>
+  <p class="sub">Checks whether this phone can make the Isabella voice by itself, and how fast. Use Wi-Fi for the first download.</p>
+
+  <div class="card">
+    <h2>How to test</h2>
+    <ol>
+      <li>Tap <b>Download Isabella</b> and wait for the bar to finish.</li>
+      <li>Tap <b>Play</b> and listen to the whole paragraph.</li>
+      <li>Tap <b>Copy results</b> and send them to Isay.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>1. Download</h2>
+    <label for="engine">Engine</label>
+    <select id="engine">
+      <option value="wasm|q8">Standard (about 90 MB) — test this first</option>
+      <option value="webgpu|fp32">Graphics chip, WebGPU (about 330 MB) — only if Standard is slow</option>
+    </select>
+    <div class="row" style="margin-top:10px"><button id="load" class="primary">Download Isabella</button></div>
+    <progress id="bar" value="0" max="1" hidden></progress>
+    <div id="status">Not downloaded yet.</div>
+  </div>
+
+  <div class="card">
+    <h2>2. Listen</h2>
+    <label for="speed">Reading pace</label>
+    <select id="speed">
+      <option value="0.86">Same as the app videos (0.86)</option>
+      <option value="1">Normal (1.0)</option>
+      <option value="1.15">Faster (1.15)</option>
+    </select>
+    <label for="text">Text to read (you can paste your own)</label>
+    <textarea id="text">Antipsychotics reduce positive symptoms mainly by blocking dopamine D2 receptors in the mesolimbic pathway. Haloperidol is a high-potency first-generation agent, so extrapyramidal side effects are common. Clozapine is reserved for treatment-resistant schizophrenia. It needs regular monitoring of the absolute neutrophil count. Aripiprazole is a partial agonist, which is why it tends to cause less hyperprolactinaemia. Always check for akathisia, metabolic syndrome and QTc prolongation at follow-up.</textarea>
+    <div class="row" style="margin-top:10px">
+      <button id="prev" disabled aria-label="Previous sentence">⏮ Back</button>
+      <button id="play" class="primary" disabled>▶ Play</button>
+      <button id="next" disabled aria-label="Next sentence">Next ⏭</button>
+      <button id="stop" disabled>■ Stop</button>
+    </div>
+    <div id="pstatus" style="margin-top:8px;color:var(--muted)"></div>
+    <div id="reader"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Results</h2>
+    <div id="verdict">No results yet.</div>
+    <pre id="results">Run steps 1 and 2 first.</pre>
+    <div class="row"><button id="copy">Copy results</button></div>
+  </div>
+</main>
+
+<audio id="audio" playsinline></audio>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var audio = $("audio");
+
+  // ---------- worker (model runs off the main thread so the page stays responsive) ----------
+  var workerSrc = [
+    'import { KokoroTTS } from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";',
+    'let tts = null;',
+    'self.onmessage = async (e) => {',
+    '  const m = e.data;',
+    '  try {',
+    '    if (m.type === "load") {',
+    '      tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {',
+    '        dtype: m.dtype, device: m.device,',
+    '        progress_callback: (p) => { if (p && p.status === "progress") self.postMessage({ type: "progress", file: p.file, loaded: p.loaded, total: p.total }); }',
+    '      });',
+    '      self.postMessage({ type: "ready" });',
+    '    } else if (m.type === "gen") {',
+    '      const t0 = performance.now();',
+    '      const out = await tts.generate(m.text, { voice: "bf_isabella", speed: m.speed });',
+    '      const ms = performance.now() - t0;',
+    '      const pcm = new Float32Array(out.audio);',
+    '      self.postMessage({ type: "audio", id: m.id, token: m.token, pcm: pcm, rate: out.sampling_rate, ms: ms }, [pcm.buffer]);',
+    '    }',
+    '  } catch (err) {',
+    '    self.postMessage({ type: "error", stage: m.type, id: m.id, message: String((err && err.message) || err) });',
+    '  }',
+    '};'
+  ].join("\n");
+
+  var worker = null, ready = false, busy = false;
+  var files = {}, loadStart = 0;
+  var M = { engine: "", downloadMB: null, loadSec: null, firstWaitSec: null, clips: [], errors: [] };
+
+  // ---------- helpers ----------
+  function wavBlob(pcm, rate) {
+    var buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+    function str(o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); }
+    str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+    for (var i = 0; i < pcm.length; i++) {
+      var s = Math.max(-1, Math.min(1, pcm[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+  var silentUrl = URL.createObjectURL(wavBlob(new Float32Array(1200), 24000));
+
+  function splitSentences(t) {
+    var parts = t.replace(/\s+/g, " ").trim().match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [];
+    return parts.map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+  function setStatus(msg, cls) { $("status").textContent = msg; $("status").className = cls || ""; }
+  function setP(msg) { $("pstatus").textContent = msg; }
+
+  // ---------- download / load ----------
+  $("load").onclick = function () {
+    var parts = $("engine").value.split("|");
+    if (parts[0] === "webgpu" && !navigator.gpu) { setStatus("This browser has no WebGPU. Use Standard.", "bad"); return; }
+    if (worker) worker.terminate();
+    resetPlayer(true);
+    ready = false; busy = false; files = {};
+    M = { engine: parts[0] + " / " + parts[1], downloadMB: null, loadSec: null, firstWaitSec: null, clips: [], errors: [] };
+    $("load").disabled = true; $("bar").hidden = false; $("bar").removeAttribute("value");
+    setStatus("Starting…");
+    if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(function () {}); }
+    try {
+      worker = new Worker(URL.createObjectURL(new Blob([workerSrc], { type: "text/javascript" })), { type: "module" });
+    } catch (e) { fail("Could not start the voice engine: " + e.message); return; }
+    worker.onmessage = onWorker;
+    worker.onerror = function (e) { fail("Engine error: " + (e.message || "could not load the voice library (check the internet connection)")); };
+    loadStart = performance.now();
+    worker.postMessage({ type: "load", device: parts[0], dtype: parts[1] });
+  };
+
+  function fail(msg) {
+    M.errors.push(msg); setStatus(msg, "bad");
+    $("load").disabled = false; $("bar").hidden = true; busy = false; report();
+  }
+
+  function onWorker(e) {
+    var m = e.data;
+    if (m.type === "progress") {
+      files[m.file] = { loaded: m.loaded || 0, total: m.total || 0 };
+      var L = 0, T = 0; for (var k in files) { L += files[k].loaded; T += files[k].total; }
+      if (T > 0) { $("bar").max = T; $("bar").value = L; }
+      setStatus("Downloading… " + (L / 1048576).toFixed(0) + " of " + (T / 1048576).toFixed(0) + " MB");
+    } else if (m.type === "ready") {
+      var T2 = 0; for (var k2 in files) T2 += files[k2].total;
+      M.downloadMB = +(T2 / 1048576).toFixed(1);
+      M.loadSec = +((performance.now() - loadStart) / 1000).toFixed(1);
+      ready = true; $("bar").hidden = true; $("load").disabled = false; $("load").textContent = "Download again";
+      setStatus("Isabella is ready. " + M.downloadMB + " MB, took " + M.loadSec + " s (later visits should take only a few seconds).", "ok");
+      ["play", "prev", "next", "stop"].forEach(function (id) { $(id).disabled = false; });
+      report();
+    } else if (m.type === "audio") {
+      busy = false;
+      if (m.token !== token) { pump(); return; }
+      var dur = m.pcm.length / m.rate;
+      clips[m.id] = { url: URL.createObjectURL(wavBlob(m.pcm, m.rate)), dur: dur };
+      M.clips.push({ i: m.id + 1, chars: S[m.id].length, genSec: +(m.ms / 1000).toFixed(2), audioSec: +dur.toFixed(2) });
+      report();
+      if (waiting && m.id === cur) playCur();
+      pump();
+    } else if (m.type === "error") {
+      if (m.stage === "load") { fail("Download or start-up failed: " + m.message); }
+      else { busy = false; M.errors.push("Sentence " + (m.id + 1) + ": " + m.message); setP("Could not make this sentence: " + m.message); report(); }
+    }
+  }
+
+  // ---------- player ----------
+  var S = [], clips = {}, cur = 0, playing = false, waiting = false, token = 0, playClick = 0, loadedIdx = -1, lastText = "", lastSpeed = "";
+
+  function resetPlayer(clear) {
+    audio.pause(); playing = false; waiting = false; cur = 0; loadedIdx = -1;
+    if (clear) { for (var k in clips) URL.revokeObjectURL(clips[k].url); clips = {}; token++; lastText = ""; }
+    $("play").textContent = "▶ Play"; setP(""); paint();
+  }
+  function paint() {
+    var r = $("reader"); r.textContent = "";
+    S.forEach(function (s, i) {
+      var sp = document.createElement("span");
+      sp.textContent = s + " "; sp.className = i === cur && (playing || waiting) ? "now" : (i < cur ? "done" : "");
+      r.appendChild(sp);
+    });
+  }
+  function pump() {
+    if (busy || !ready || !(playing || waiting)) return;
+    var i = cur; while (i < S.length && clips[i]) i++;
+    if (i >= S.length || i > cur + 3) return;
+    busy = true;
+    worker.postMessage({ type: "gen", id: i, token: token, text: S[i], speed: parseFloat($("speed").value) });
+  }
+  function playCur() {
+    paint();
+    if (cur >= S.length) { resetPlayer(false); setP("Finished."); return; }
+    if (clips[cur]) {
+      waiting = false; playing = true; loadedIdx = cur;
+      audio.src = clips[cur].url;
+      audio.play().then(function () {
+        if (M.firstWaitSec === null && playClick) { M.firstWaitSec = +((performance.now() - playClick) / 1000).toFixed(1); report(); }
+      }).catch(function (e) { setP("Playback was blocked: " + e.message + ". Tap Play again."); playing = false; $("play").textContent = "▶ Play"; });
+      setP("Reading sentence " + (cur + 1) + " of " + S.length);
+      $("play").textContent = "❚❚ Pause";
+    } else {
+      waiting = true; setP("Making sentence " + (cur + 1) + "…"); $("play").textContent = "❚❚ Pause";
+    }
+    pump();
+  }
+  audio.onended = function () { if (!playing) return; cur++; playCur(); };
+
+  $("play").onclick = function () {
+    if (!ready) return;
+    if (playing || waiting) { audio.pause(); playing = false; waiting = false; $("play").textContent = "▶ Play"; setP("Paused."); return; }
+    var text = $("text").value, speed = $("speed").value;
+    if (text !== lastText || speed !== lastSpeed) {
+      resetPlayer(true); S = splitSentences(text); lastText = text; lastSpeed = speed; M.clips = []; M.firstWaitSec = null;
+    }
+    if (!S.length) { setP("Type or paste some text first."); return; }
+    if (!playClick || M.firstWaitSec === null) playClick = performance.now();
+    if (loadedIdx === cur && audio.currentTime > 0 && !audio.ended) {      // resume mid-sentence
+      playing = true; audio.play(); $("play").textContent = "❚❚ Pause"; setP("Reading sentence " + (cur + 1) + " of " + S.length); paint(); pump(); return;
+    }
+    // unlock audio inside the tap, so later sentences can start by themselves on iPhone
+    audio.src = silentUrl; var p = audio.play(); if (p && p.catch) p.catch(function () {});
+    setTimeout(playCur, 80); waiting = true;
+  };
+  function jump(d) {
+    if (!S.length) return;
+    cur = Math.max(0, Math.min(S.length - 1, cur + d));
+    if (playing || waiting) { audio.pause(); playCur(); } else { loadedIdx = -1; paint(); setP("At sentence " + (cur + 1) + " of " + S.length); }
+  }
+  $("prev").onclick = function () { jump(-1); };
+  $("next").onclick = function () { jump(1); };
+  $("stop").onclick = function () { resetPlayer(false); setP("Stopped."); };
+
+  // ---------- results ----------
+  function report() {
+    var g = 0, a = 0; M.clips.forEach(function (c) { g += c.genSec; a += c.audioSec; });
+    var ratio = a > 0 ? g / a : null;
+    var lines = [
+      "ISABELLA VOICE TEST",
+      "Date: " + new Date().toString(),
+      "Device: " + navigator.userAgent,
+      "Screen: " + screen.width + "x" + screen.height + ", cores: " + (navigator.hardwareConcurrency || "?") + ", memory: " + (navigator.deviceMemory ? navigator.deviceMemory + " GB" : "not reported"),
+      "Home Screen app: " + ((window.matchMedia("(display-mode: standalone)").matches || navigator.standalone) ? "yes" : "no"),
+      "WebGPU: " + (navigator.gpu ? "yes" : "no") + ", multi-thread: " + (self.crossOriginIsolated ? "yes" : "no"),
+      "Engine: " + (M.engine || "-"),
+      "Download size: " + (M.downloadMB === null ? "-" : M.downloadMB + " MB"),
+      "Download + start: " + (M.loadSec === null ? "-" : M.loadSec + " s"),
+      "Wait before first sound: " + (M.firstWaitSec === null ? "-" : M.firstWaitSec + " s"),
+      "Sentences made: " + M.clips.length + (S.length ? " of " + S.length : ""),
+      "Making time vs listening time: " + (ratio === null ? "-" : g.toFixed(1) + " s to make " + a.toFixed(1) + " s of speech (ratio " + ratio.toFixed(2) + ")")
+    ];
+    M.clips.forEach(function (c) { lines.push("  #" + c.i + ": " + c.chars + " chars, made in " + c.genSec + " s, plays " + c.audioSec + " s"); });
+    if (M.errors.length) lines.push("Errors: " + M.errors.join(" | "));
+    $("results").textContent = lines.join("\n");
+
+    var v = $("verdict");
+    if (M.errors.length && !M.clips.length) { v.textContent = "Failed on this device. Please copy and send the results."; v.className = "bad"; }
+    else if (ratio === null) { v.textContent = ready ? "Downloaded. Now tap Play." : "No results yet."; v.className = ""; }
+    else if (ratio < 0.7) { v.textContent = "Pass: this device makes speech comfortably faster than it plays."; v.className = "ok"; }
+    else if (ratio < 1) { v.textContent = "Borderline: keeps up, but only just. Gaps are possible on long sentences."; v.className = "warn"; }
+    else { v.textContent = "Too slow: speech takes longer to make than to play, so there will be gaps between sentences."; v.className = "bad"; }
+  }
+  $("copy").onclick = function () {
+    var t = $("results").textContent, b = $("copy");
+    function done() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy results"; }, 1500); }
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(done, fallback); } else { fallback(); }
+    function fallback() { var r = document.createRange(); r.selectNodeContents($("results")); var s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand("copy"); done(); } catch (e) {} }
+  };
+
+  S = splitSentences($("text").value); paint(); report();
+})();
+</script>
+</body>
+</html>
