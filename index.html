@@ -55,7 +55,8 @@
     <label for="engine">Engine</label>
     <select id="engine">
       <option value="wasm|q8">Standard (about 90 MB) — test this first</option>
-      <option value="webgpu|fp32">Graphics chip, WebGPU (about 330 MB) — only if Standard is slow</option>
+      <option value="webgpu|fp16">Graphics chip, lighter (about 160 MB) — try this next</option>
+      <option value="webgpu|fp32">Graphics chip, full (about 330 MB) — may close the page on iPhone</option>
     </select>
     <div class="row" style="margin-top:10px"><button id="load" class="primary">Download Isabella</button></div>
     <progress id="bar" value="0" max="1" hidden></progress>
